@@ -1,0 +1,15 @@
+services:
+  flow-studio:
+    build: .
+    container_name: automation-flow-studio
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    environment:
+      AFS_DEPLOY_MODE: "file"        # api = réservé à l'add-on HA
+      AFS_SYNTAX: "modern"
+      AFS_DATA_DIR: "/data"
+    volumes:
+      - ./data:/data
+      # décommentez pour écrire dans un dossier /config monté :
+      # - /chemin/vers/homeassistant:/config
