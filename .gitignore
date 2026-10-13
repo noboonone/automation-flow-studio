@@ -1,5 +1,6 @@
 .env
 data/
+config/
 ha-config/
 __pycache__/
 *.pyc
