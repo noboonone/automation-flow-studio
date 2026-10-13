@@ -68,12 +68,19 @@ class HomeAssistant:
             if not entity_id.startswith("automation."):
                 continue
             attrs = state.get("attributes") or {}
+            config_id = attrs.get("id")
             items.append({
-                "id": str(attrs.get("id") or entity_id.split(".", 1)[1]),
+                "id": str(config_id or entity_id.split(".", 1)[1]),
+                "config_id": str(config_id) if config_id else None,
                 "entity_id": entity_id,
                 "alias": attrs.get("friendly_name") or entity_id,
                 "state": state.get("state"),
                 "last_triggered": attrs.get("last_triggered"),
+                # Une entité automation.* sans attribut `id` n'a pas de config
+                # lisible via /api/config/automation/config/<id> : elle est
+                # conservée dans la liste (on voit ce qui existe) mais signalée
+                # comme non chargeable par l'interface.
+                "loadable": bool(config_id),
             })
         items.sort(key=lambda item: str(item["alias"]).lower())
         return items

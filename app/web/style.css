@@ -237,4 +237,7 @@ main{flex:1 1 auto;min-height:0;position:relative}
 .ha-item.on .ha-alias{color:#7ee787}
 .ha-item .ha-meta{color:var(--fg2);font-size:11px;
   font-family:ui-monospace,Menlo,Consolas,monospace}
+.ha-item.orphan{flex-wrap:wrap;border-style:dashed;border-color:#5a4a2a;opacity:.85}
+.ha-item.orphan .ha-alias{color:#ffc98b}
+.ha-item .ha-warn{flex-basis:100%;color:#ffb86b;font-size:11px}
 .ha-err{color:#ff8b8b;font-size:13px}

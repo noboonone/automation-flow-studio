@@ -571,6 +571,14 @@ function importYaml() {
 }
 
 /* ---------------------------- chargement depuis HA ------------------------ */
+function orphanMessage(item) {
+  return "« " + item.alias + " » (" + item.entity_id + ") n'a pas d'identifiant " +
+    "de configuration dans Home Assistant : elle ne peut pas être chargée ici. " +
+    "Causes possibles : automatisation déclarée en YAML sans « id: », ou entité " +
+    "restée orpheline après suppression de sa configuration. Ajoutez un « id: » " +
+    "puis rechargez les automatisations (ou recréez-la depuis l'interface HA).";
+}
+
 async function loadHaAutomation(item) {
   try {
     const data = await api("api/ha/automations/" + encodeURIComponent(item.id));
@@ -623,9 +631,13 @@ async function openHaPicker() {
     return;
   }
 
+  const orphanCount = (data.automations || []).filter(a => a.loadable === false).length;
+
   body.innerHTML =
     '<p style="color:#93a1b0;font-size:12px">' + (data.count || 0) +
-    " automatisation(s) lue(s) dans Home Assistant. Cliquez pour ouvrir le " +
+    " automatisation(s) lue(s) dans Home Assistant" +
+    (orphanCount ? " — dont " + orphanCount + " non chargeable(s) (⚠)" : "") +
+    ". Cliquez pour ouvrir le " +
     "graphe — <b>le schéma en cours est remplacé</b> (les schémas enregistrés " +
     "et les automatisations de HA ne sont pas touchés tant que vous ne déployez pas).</p>" +
     '<input id="ha-filter" placeholder="Filtrer par nom ou identifiant…">' +
@@ -644,11 +656,19 @@ async function openHaPicker() {
       return;
     }
     items.forEach(a => {
+      const orphan = a.loadable === false;
       const row = document.createElement("button");
-      row.className = "ha-item" + (a.state === "on" ? " on" : "");
+      row.className = "ha-item" + (a.state === "on" ? " on" : "") +
+        (orphan ? " orphan" : "");
       row.innerHTML = '<span class="ha-alias">' + esc(a.alias) + "</span>" +
-        '<span class="ha-meta">' + esc(a.state || "?") + " · " + esc(a.id) + "</span>";
-      row.onclick = () => loadHaAutomation(a);
+        '<span class="ha-meta">' + esc(a.state || "?") + " · " + esc(a.id) + "</span>" +
+        (orphan ? '<span class="ha-warn">⚠ non chargeable : aucun identifiant de ' +
+          "configuration dans Home Assistant (entité orpheline ou automatisation " +
+          "déclarée en YAML sans <code>id:</code>)</span>" : "");
+      row.onclick = () => {
+        if (orphan) { toast(orphanMessage(a), true); return; }
+        loadHaAutomation(a);
+      };
       list.appendChild(row);
     });
   };
