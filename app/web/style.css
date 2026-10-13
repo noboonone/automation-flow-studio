@@ -241,3 +241,47 @@ main{flex:1 1 auto;min-height:0;position:relative}
 .ha-item.orphan .ha-alias{color:#ffc98b}
 .ha-item .ha-warn{flex-basis:100%;color:#ffb86b;font-size:11px}
 .ha-err{color:#ff8b8b;font-size:13px}
+
+/* ---------------- installation / connexion / réglages ---------------- */
+body.auth{display:block;overflow:auto}
+.auth-wrap{
+  min-height:100%;display:flex;align-items:flex-start;justify-content:center;
+  padding:6vh 16px 48px;
+}
+.auth-card{
+  width:min(520px,96vw);background:var(--bg2);border:1px solid var(--line);
+  border-radius:14px;padding:22px 22px 18px;
+}
+.auth-brand{display:flex;align-items:center;gap:8px;color:var(--fg2);font-weight:600}
+.auth-card h1{margin:10px 0 6px;font-size:20px}
+.auth-intro{color:var(--fg2);font-size:13px;margin:0 0 14px}
+.auth-card fieldset{
+  border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 14px;
+}
+.auth-card legend{padding:0 6px;color:var(--fg2);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.auth-card label{display:block;margin:8px 0 0;font-size:13px;color:var(--fg2)}
+.auth-card input[type=text],.auth-card input[type=password]{
+  display:block;width:100%;margin-top:4px;padding:9px 10px;border-radius:8px;
+  background:#0b0e12;border:1px solid var(--line);color:var(--fg);outline:none;
+}
+.auth-card input:focus{border-color:var(--acc)}
+.auth-card .hint{color:var(--fg2);font-size:11px}
+.auth-card .hint code{background:var(--bg3);padding:1px 4px;border-radius:4px}
+.auth-actions{display:flex;gap:8px;margin-top:14px}
+.auth-status{min-height:18px;margin:12px 0 0;font-size:13px;color:var(--fg2);white-space:pre-wrap}
+.auth-status.error{color:#ff8b8b}
+.auth-status.ok{color:#7ee787}
+.auth-warn{color:#ffb86b;font-size:12px;margin:0 0 10px}
+.muted{color:var(--fg2);font-size:12px}
+.settings-table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:6px}
+.settings-table td{padding:3px 0;vertical-align:top}
+.settings-table td:first-child{color:var(--fg2);width:38%;padding-right:10px}
+.settings-form label{display:block;margin:10px 0 0;font-size:13px;color:var(--fg2)}
+.settings-form input[type=text],.settings-form input[type=password]{
+  display:block;width:100%;margin-top:4px;padding:9px 10px;border-radius:8px;
+  background:#0b0e12;border:1px solid var(--line);color:var(--fg);outline:none;
+}
+.settings-form input:focus{border-color:var(--acc)}
+.settings-form .row{display:flex;gap:12px}
+.settings-form .row>label{flex:1 1 0}
+.settings-form h4{margin:14px 0 0;font-size:13px;color:var(--fg)}

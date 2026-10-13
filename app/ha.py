@@ -1,37 +1,46 @@
-"""Client minimal pour l'API Home Assistant (proxy Supervisor)."""
+"""Client minimal pour l'API Home Assistant (proxy Supervisor).
+
+Les paramètres de connexion ne sont plus figés au démarrage : ils sont relus
+à chaque requête (environnement d'abord, puis ``settings.json``), pour que
+l'écran « Réglages » prenne effet sans redémarrer le conteneur.
+"""
 from __future__ import annotations
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+
+from . import settings
+
+DEFAULT_URL = "http://supervisor/core/api"
 
 
 class HomeAssistant:
     """N'expose jamais le jeton : il reste côté serveur."""
 
-    def __init__(self):
-        self.base = os.environ.get("AFS_HA_URL", "http://supervisor/core/api")
-        self._token = (
-            os.environ.get("SUPERVISOR_TOKEN")
-            or os.environ.get("HASSIO_TOKEN")
-            or os.environ.get("AFS_HA_TOKEN")
-            or ""
-        )
+    @property
+    def base(self):
+        url, _token, _sources = settings.ha_config()
+        return url or DEFAULT_URL
+
+    @property
+    def token(self):
+        _url, token, _sources = settings.ha_config()
+        return token
 
     @property
     def available(self):
-        return bool(self._token)
+        return bool(self.token)
 
     def _request(self, method, path, timeout=25, **kwargs):
         if not self.available:
             raise RuntimeError(
-                "API Home Assistant indisponible : SUPERVISOR_TOKEN absent."
+                "API Home Assistant indisponible : aucun jeton configuré."
             )
         response = requests.request(
             method,
             f"{self.base}{path}",
-            headers={"Authorization": f"Bearer {self._token}"},
+            headers={"Authorization": f"Bearer {self.token}"},
             timeout=timeout,
             **kwargs,
         )
@@ -120,3 +129,44 @@ class HomeAssistant:
 
     def reload_automations(self):
         return self._request("POST", "/services/automation/reload", json={})
+
+
+def probe(url, token, timeout=8):
+    """Teste une connexion HA sans rien écrire.
+
+    Renvoie ``(ok, message)``. Les deux pièges connus sont nommés :
+    URL sans le ``/api`` final (405/404) et jeton refusé (401).
+    """
+    url = str(url or "").strip().rstrip("/")
+    token = str(token or "").strip()
+    if not url:
+        return False, "URL Home Assistant manquante."
+    if not token:
+        return False, "Jeton d'accès longue durée manquant."
+    hint = "" if url.endswith("/api") else (
+        " L'URL doit se terminer par /api (ex. http://homeassistant.local:8123/api)."
+    )
+    try:
+        response = requests.get(
+            f"{url}/states",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=timeout,
+        )
+    except requests.RequestException as exc:
+        return False, f"Connexion impossible : {exc}.{hint}"
+    if response.status_code == 401:
+        return False, "Jeton refusé (401) : vérifiez la valeur du jeton."
+    if response.status_code in (404, 405):
+        return False, (
+            f"Réponse {response.status_code} : l'URL ne pointe pas sur l'API "
+            f"Home Assistant.{hint}"
+        )
+    if response.status_code >= 400:
+        return False, f"Home Assistant a répondu {response.status_code}."
+    try:
+        states = response.json()
+    except ValueError:
+        return False, f"Réponse non JSON : l'URL n'est pas une API Home Assistant.{hint}"
+    if not isinstance(states, list):
+        return False, "Réponse inattendue : une liste d'entités était attendue."
+    return True, f"Connexion réussie : {len(states)} entités lues."

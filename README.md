@@ -17,6 +17,24 @@ automatisations : un graphe de nœuds, un éditeur visuel à formulaires et un
 En add-on, l'accès à Home Assistant passe par le jeton du Supervisor : rien à
 configurer, l'interface est servie par l'ingress (pas de port à ouvrir).
 
+### Première connexion
+
+Au premier démarrage, si aucun compte n'existe, l'application affiche un
+**écran d'installation** : création de l'identifiant et du mot de passe, puis
+URL de l'API Home Assistant (`…:8123/api`) et jeton d'accès longue durée, avec
+un **test de connexion** au moment de l'enregistrement (message explicite si
+l'URL n'a pas le `/api` final). L'écran se verrouille ensuite : dès qu'un
+compte existe, `/setup` répond 403 et l'accès passe par la **page de connexion**
+(cookie de session HttpOnly, 30 jours).
+
+Tout est enregistré dans `<AFS_DATA_DIR>/settings.json` (droits 600) — donc
+dans le volume `/data`, qui survit à une reconstruction de l'image. Les
+variables d'environnement `AFS_AUTH_*` / `AFS_HA_*` gardent la priorité si
+elles sont posées ; le bouton **⚙ Réglages** de la barre du haut permet de
+changer l'URL HA, le jeton, l'identifiant ou le mot de passe sans toucher au
+serveur. Le jeton n'est jamais renvoyé par l'API (seulement « posé / non posé »)
+et le mot de passe est stocké haché (PBKDF2-SHA256, 200 000 itérations).
+
 ### B. Dépôt GitHub
 
 1. Poussez le contenu du dossier (avec `repository.yaml` à la racine) sur un dépôt.
@@ -49,8 +67,9 @@ reconstructions du conteneur.
 | `AFS_OUTPUT_DIR` | `/config` | dossier de sortie (dans le conteneur) |
 | `AFS_OUTPUT_DIR_HOST` | `./config` | dossier de l'hôte monté sur `/config` (compose/install.sh) |
 | `AFS_AUTO_RELOAD` | `true` | recharge les automatisations après écriture |
-| `AFS_AUTH_USER` / `AFS_AUTH_PASSWORD` | vide | active l'authentification HTTP Basic si les deux sont posés |
-| `AFS_HA_URL` / `AFS_HA_TOKEN` | vide | HA distant en mode `api` (le jeton reste côté serveur) |
+| `AFS_AUTH_USER` / `AFS_AUTH_PASSWORD` | vide | identifiant + mot de passe, **prioritaires** sur `settings.json` (sinon le compte se crée sur l'écran d'installation) |
+| `AFS_HA_URL` / `AFS_HA_TOKEN` | vide | HA distant, **prioritaires** sur `settings.json` (le jeton reste côté serveur) |
+| `AFS_SETTINGS_FILE` | `<AFS_DATA_DIR>/settings.json` | emplacement du fichier de réglages (tests) |
 
 ## Mise à jour
 

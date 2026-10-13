@@ -27,8 +27,16 @@ async function api(path, options) {
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text }; }
+  if (response.status === 401 && data && (data.login_required || data.setup_required)) {
+    location.href = data.setup_required ? "/setup" : "/login";
+    throw new Error("Session fermée : redirection vers la connexion.");
+  }
   if (!response.ok) throw new Error((data && data.error) || text || response.statusText);
   return data;
+}
+
+async function safeConfig() {
+  try { return await api("api/config"); } catch (error) { return null; }
 }
 
 let toastTimer = null;
@@ -496,6 +504,134 @@ async function openFlow(id) {
   } catch (error) { toast(error.message, true); }
 }
 
+/* --------------------------------- réglages ------------------------------- */
+function settingsFormHtml(data) {
+  const env = data.env_locked || {};
+  const tokenBadge = data.ha_token_set
+    ? `<span class="hint">(un jeton est déjà enregistré — laisser vide pour le conserver)</span>`
+    : `<span class="hint">(aucun jeton enregistré)</span>`;
+  return `
+    <div class="settings-form">
+      <p class="muted">Réglages enregistrés dans <code>${esc(data.settings_file)}</code>
+        (droits 600). Les variables d'environnement gardent la priorité si elles sont posées.</p>
+
+      <h4>Compte d'accès</h4>
+      ${env.auth ? `<p class="muted">Identifiant et mot de passe sont pilotés par
+        l'environnement (AFS_AUTH_USER / AFS_AUTH_PASSWORD) : non modifiables ici.</p>` : ""}
+      <div class="row">
+        <label>Identifiant
+          <input id="set-user" type="text" value="${esc(data.user)}" ${env.auth ? "disabled" : ""}>
+        </label>
+      </div>
+      ${env.auth ? "" : `
+      <div class="row">
+        <label>Mot de passe actuel
+          <input id="set-current" type="password" autocomplete="current-password">
+        </label>
+        <label>Nouveau mot de passe
+          <input id="set-new" type="password" autocomplete="new-password" placeholder="inchangé">
+        </label>
+        <label>Confirmation
+          <input id="set-confirm" type="password" autocomplete="new-password">
+        </label>
+      </div>
+      <p class="muted">Le mot de passe actuel n'est demandé que pour renommer le compte
+        ou changer le mot de passe.</p>`}
+
+      <h4>Connexion Home Assistant</h4>
+      ${env.ha_url || env.ha_token ? `<p class="muted">URL et/ou jeton viennent de
+        l'environnement (AFS_HA_URL / AFS_HA_TOKEN) : ils restent prioritaires.</p>` : ""}
+      <label>URL de l'API <span class="hint">(doit finir par /api)</span>
+        <input id="set-ha-url" type="text" value="${esc(data.ha_url)}"
+               placeholder="http://homeassistant.local:8123/api">
+      </label>
+      <label>Jeton d'accès longue durée ${tokenBadge}
+        <input id="set-ha-token" type="password" autocomplete="off" placeholder="inchangé">
+      </label>
+      <div class="auth-actions">
+        <button type="button" class="btn" id="set-test">Tester la connexion</button>
+      </div>
+      <p id="set-status" class="auth-status"></p>
+    </div>`;
+}
+
+function settingsPayload() {
+  const payload = {
+    ha_url: document.getElementById("set-ha-url").value,
+    ha_token: document.getElementById("set-ha-token").value
+  };
+  const userField = document.getElementById("set-user");
+  const newField = document.getElementById("set-new");
+  if (userField && !userField.disabled) payload.user = userField.value;
+  if (newField) {
+    payload.current_password = document.getElementById("set-current").value;
+    payload.new_password = newField.value;
+    payload.new_password_confirm = document.getElementById("set-confirm").value;
+  }
+  return payload;
+}
+
+async function submitSettings(force) {
+  let payload;
+  try {
+    const body = settingsPayload();
+    body.force = !!force;
+    const response = await fetch(BASE + "api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    payload = await response.json();
+  } catch (error) { toast("Erreur réseau : " + error.message, true); return; }
+
+  if (!payload.ok) {
+    toast(payload.error || "Réglages non enregistrés.", true);
+    if (payload.can_force) {
+      openModal("Connexion Home Assistant", `
+        <p class="auth-warn">${esc(payload.error)}</p>
+        <p class="muted">Enregistrer quand même ? L'éditeur restera utilisable pour le schéma
+          et le YAML, mais sans échange avec Home Assistant.</p>`, () => submitSettings(true));
+    }
+    return;
+  }
+  const check = payload.ha_check;
+  (payload.warnings || []).forEach(w => toast(w, true));
+  toast(check ? "Réglages enregistrés. " + check.message : "Réglages enregistrés.");
+  State.haAvailable = !!payload.ha_token_set;
+  const cfg = await safeConfig();   // ha_available peut changer après réglage
+  if (cfg) State.haAvailable = !!cfg.ha_available;
+}
+
+async function openSettings() {
+  let data;
+  try { data = await api("api/settings"); } catch (error) { toast(error.message, true); return; }
+  openModal("Réglages", settingsFormHtml(data), () => submitSettings(false));
+  document.getElementById("set-test").onclick = async () => {
+    const status = document.getElementById("set-status");
+    status.className = "auth-status";
+    status.textContent = "Test en cours…";
+    try {
+      const result = await api("api/settings/test", {
+        method: "POST",
+        body: JSON.stringify({
+          ha_url: document.getElementById("set-ha-url").value,
+          ha_token: document.getElementById("set-ha-token").value
+        })
+      });
+      status.textContent = result.message;
+      status.className = "auth-status " + (result.ok ? "ok" : "error");
+    } catch (error) {
+      status.textContent = error.message;
+      status.className = "auth-status error";
+    }
+  };
+}
+
+async function logout() {
+  try { await api("api/logout", { method: "POST" }); } catch (error) { /* session déjà fermée */ }
+  location.href = "/login";
+}
+
 /* ------------------------------- déploiement ------------------------------ */
 function openModal(title, html, onOk) {
   const modal = document.getElementById("modal");
@@ -724,11 +860,13 @@ async function init() {
   bindOptions();
 
   try {
-    const cfg = await api("api/config");
-    State.options = cfg.options || {};
-    State.haAvailable = !!cfg.ha_available;
-    if (State.options.syntax) {
-      document.getElementById("opt-syntax").value = State.options.syntax;
+    const cfg = await safeConfig();
+    if (cfg) {
+      State.options = cfg.options || {};
+      State.haAvailable = !!cfg.ha_available;
+      if (State.options.syntax) {
+        document.getElementById("opt-syntax").value = State.options.syntax;
+      }
     }
   } catch (e) { /* valeurs par défaut */ }
 
@@ -780,6 +918,8 @@ async function init() {
   document.getElementById("btn-import").onclick = importYaml;
   document.getElementById("btn-ha").onclick = openHaPicker;
   document.getElementById("btn-deploy").onclick = deploy;
+  document.getElementById("btn-settings").onclick = openSettings;
+  document.getElementById("btn-logout").onclick = logout;
   document.getElementById("btn-recompile").onclick = () => {
     State.yamlDirty = false; compileNow();
   };

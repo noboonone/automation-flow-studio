@@ -1,24 +1,27 @@
 """Automation Flow Studio — serveur Flask (add-on HA + conteneur Docker)."""
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import os
 import sys
+from datetime import timedelta
+from urllib.parse import quote
 
 import yaml
-from flask import Flask, jsonify, request, send_from_directory
+from flask import (Flask, jsonify, redirect, request, send_from_directory,
+                   session)
 
+from . import settings as app_settings
 from . import storage
 from .compiler import Compiler, FlowError, dump_yaml
-from .ha import HomeAssistant
+from .ha import HomeAssistant, probe
 from .parser import ParseError, yaml_to_flow
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # web/ vit sous app/ (en conteneur : /app/app/main.py -> /app/app/web)
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 
 
 def load_options():
@@ -50,35 +53,65 @@ logging.basicConfig(
 )
 
 app = Flask(__name__, static_folder=None)
+app.secret_key = app_settings.session_secret()
+app.config.update(
+    SESSION_COOKIE_NAME="afs_session",
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
 ha = HomeAssistant()
 
-AUTH_USER = str(OPTIONS.get("auth_user") or "")
-AUTH_PASSWORD = str(OPTIONS.get("auth_password") or "")
-AUTH_ENABLED = bool(AUTH_USER and AUTH_PASSWORD)
+#: pages et points d'entrée accessibles sans être connecté
+OPEN_PATHS = {
+    "/api/health",
+    "/api/session",
+    "/api/setup",
+    "/api/login",
+    "/api/logout",
+    "/login",
+    "/setup",
+    "/style.css",
+    "/favicon.ico",
+}
+
+
+def _session_user():
+    return str(session.get("afs_user") or "")
 
 
 @app.before_request
 def _require_auth():
-    """Protection HTTP Basic.
+    """Garde d'accès : installation puis page de connexion (cookie de session).
 
-    Inactive tant que AFS_AUTH_USER et AFS_AUTH_PASSWORD ne sont pas posés
-    (le mode boucle locale reste utilisable sans rien configurer). /api/health
-    reste ouvert pour le watchdog et les sondes locales.
+    - aucun compte configuré → tout mène à l'écran d'installation ;
+    - compte configuré et pas de session → page de connexion pour les pages,
+      401 JSON pour /api/* (le JavaScript de l'éditeur redirige alors) ;
+    - /api/health reste ouvert (watchdog) et /style.css aussi (pages d'auth).
     """
-    if not AUTH_ENABLED:
+    path = request.path
+    if path in OPEN_PATHS:
         return None
-    if request.path == "/api/health":
+
+    if not app_settings.configured():
+        if path.startswith("/api/"):
+            return jsonify({
+                "ok": False,
+                "error": "Installation requise : créez le compte sur /setup.",
+                "setup_required": True,
+            }), 401
+        return redirect("/setup")
+
+    if _session_user():
         return None
-    auth = request.authorization
-    if auth and auth.username == AUTH_USER and hmac.compare_digest(
-        auth.password or "", AUTH_PASSWORD
-    ):
-        return None
-    return (
-        jsonify({"ok": False, "error": "Authentification requise"}),
-        401,
-        {"WWW-Authenticate": 'Basic realm="Automation Flow Studio"'},
-    )
+
+    if path.startswith("/api/"):
+        return jsonify({
+            "ok": False,
+            "error": "Authentification requise.",
+            "login_required": True,
+        }), 401
+    return redirect("/login?next=" + quote(path, safe=""))
 
 
 def fail(message, code=400, **extra):
@@ -102,6 +135,214 @@ def static_files(filename):
 
 
 # --------------------------------------------------------------------------
+# Installation, connexion, réglages
+# --------------------------------------------------------------------------
+def _next_target(default="/"):
+    target = request.values.get("next") or default
+    if not target.startswith("/") or target.startswith("//"):
+        return default
+    return target
+
+
+@app.get("/setup")
+def setup_page():
+    """Écran d'installation : accessible seulement tant qu'aucun compte n'existe."""
+    if app_settings.configured():
+        return (
+            "<!doctype html><meta charset='utf-8'>"
+            "<title>Flow Studio</title>"
+            "<body style='font-family:sans-serif;padding:2rem'>"
+            "<h1>Installation déjà faite</h1>"
+            "<p>Un compte existe : l'écran d'installation est verrouillé. "
+            "Passez par la page de connexion.</p>"
+            "<p><a href='/login'>Se connecter</a></p>",
+            403,
+        )
+    return send_from_directory(WEB_DIR, "setup.html")
+
+
+@app.get("/login")
+def login_page():
+    if not app_settings.configured():
+        return redirect("/setup")
+    return send_from_directory(WEB_DIR, "login.html")
+
+
+@app.get("/api/session")
+def session_state():
+    configured = app_settings.configured()
+    return jsonify({
+        "ok": True,
+        "configured": configured,
+        "authenticated": configured and bool(_session_user()),
+        "user": _session_user(),
+        "setup_required": not configured,
+    })
+
+
+@app.post("/api/setup")
+def setup_submit():
+    """Crée le compte (une seule fois) et teste la connexion HA."""
+    if app_settings.configured():
+        return fail("Un compte existe déjà : l'écran d'installation est verrouillé.", 403)
+
+    body = request.get_json(silent=True) or {}
+    user = str(body.get("user") or "").strip()
+    password = str(body.get("password") or "")
+    confirm = str(body.get("password_confirm") or password)
+    ha_url = str(body.get("ha_url") or "").strip()
+    ha_token = str(body.get("ha_token") or "").strip()
+    force = bool(body.get("force"))
+
+    if len(user) < 3:
+        return fail("Identifiant trop court (3 caractères minimum).")
+    if len(password) < 8:
+        return fail("Mot de passe trop court (8 caractères minimum).")
+    if password != confirm:
+        return fail("Les deux mots de passe ne correspondent pas.")
+    if bool(ha_url) != bool(ha_token):
+        return fail("Renseignez l'URL ET le jeton Home Assistant, ou laissez les deux vides.")
+
+    ha_check = None
+    if ha_url and ha_token:
+        ok, message = probe(ha_url, ha_token)
+        ha_check = {"ok": ok, "message": message}
+        if not ok and not force:
+            return jsonify({
+                "ok": False,
+                "error": message,
+                "can_force": True,
+                "ha_check": ha_check,
+            })
+
+    app_settings.set_account(user, password)
+    if ha_url and ha_token:
+        app_settings.set_ha(ha_url, ha_token)
+    session.permanent = True
+    session["afs_user"] = user
+    logging.info("compte créé (%s) — connexion HA %s", user,
+                 "testée" if ha_check else "non configurée")
+    return jsonify({"ok": True, "user": user, "ha_check": ha_check})
+
+
+@app.post("/api/login")
+def login_submit():
+    body = request.get_json(silent=True) or {}
+    user = str(body.get("user") or "")
+    password = str(body.get("password") or "")
+    if not app_settings.configured():
+        return fail("Aucun compte configuré : passez par l'écran d'installation.", 403)
+    if not app_settings.check_credentials(user, password):
+        logging.warning("connexion refusée pour %r", user)
+        return fail("Identifiant ou mot de passe incorrect.", 401)
+    session.permanent = True
+    session["afs_user"] = user
+    return jsonify({"ok": True, "user": user, "next": _next_target()})
+
+
+@app.post("/api/logout")
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/settings")
+def settings_get():
+    data = app_settings.snapshot()
+    data["ok"] = True
+    data["env_locked"] = {
+        "auth": data["auth_managed_by_env"],
+        "ha_url": data["ha_sources"]["url"] == "env",
+        "ha_token": data["ha_sources"]["token"] == "env",
+    }
+    data["auth_mode"] = "session"
+    return jsonify(data)
+
+
+@app.post("/api/settings/test")
+def settings_test():
+    """Teste une connexion HA (valeurs fournies, sinon celles en vigueur)."""
+    body = request.get_json(silent=True) or {}
+    url = str(body.get("ha_url") or "").strip()
+    token = str(body.get("ha_token") or "").strip()
+    current_url, current_token, _sources = app_settings.ha_config()
+    ok, message = probe(url or current_url, token or current_token)
+    return jsonify({"ok": ok, "message": message})
+
+
+@app.post("/api/settings")
+def settings_update():
+    """Écran « Réglages » : compte, URL et jeton Home Assistant."""
+    body = request.get_json(silent=True) or {}
+    warnings = []
+
+    # --- compte ---------------------------------------------------------
+    current_user, _source, _verifier = app_settings.account()
+    new_user = str(body.get("user") or "").strip()
+    current_password = str(body.get("current_password") or "")
+    new_password = str(body.get("new_password") or "")
+    confirm = str(body.get("new_password_confirm") or new_password)
+    account_change = bool(new_password) or (new_user and new_user != current_user)
+
+    if account_change:
+        if app_settings.managed_by_env():
+            return fail("L'identifiant et le mot de passe viennent des variables "
+                        "d'environnement (AFS_AUTH_USER / AFS_AUTH_PASSWORD) : ils ne "
+                        "se modifient pas depuis l'interface.", 409)
+        if not app_settings.check_credentials(current_user, current_password):
+            return fail("Mot de passe actuel incorrect.", 403)
+        target_user = new_user or current_user
+        if len(target_user) < 3:
+            return fail("Identifiant trop court (3 caractères minimum).")
+        if new_password:
+            if len(new_password) < 8:
+                return fail("Nouveau mot de passe trop court (8 caractères minimum).")
+            if new_password != confirm:
+                return fail("Les deux mots de passe ne correspondent pas.")
+            app_settings.set_account(target_user, new_password)
+        else:
+            app_settings.update(auth_user=target_user)
+        session["afs_user"] = target_user
+        logging.info("compte mis à jour (%s)", target_user)
+
+    # --- connexion Home Assistant --------------------------------------
+    ha_check = None
+    if body.get("ha_url") is not None or body.get("ha_token") is not None:
+        current_url, current_token, sources = app_settings.ha_config()
+        target_url = str(body.get("ha_url") or "").strip() or current_url
+        target_token = str(body.get("ha_token") or "").strip() or current_token
+        if not target_url or not target_token:
+            return fail("URL et jeton Home Assistant sont nécessaires tous les deux.")
+        ok, message = probe(target_url, target_token)
+        ha_check = {"ok": ok, "message": message}
+        if not ok and not bool(body.get("force")):
+            return jsonify({
+                "ok": False,
+                "error": message,
+                "can_force": True,
+                "ha_check": ha_check,
+            })
+        app_settings.set_ha(target_url, target_token)
+        if sources["url"] == "env" or sources["token"] == "env":
+            warnings.append("La connexion Home Assistant est pilotée par "
+                            "l'environnement (AFS_HA_URL / AFS_HA_TOKEN) : les "
+                            "valeurs enregistrées ici ne sont pas utilisées tant "
+                            "que ces variables existent.")
+        logging.info("connexion HA mise à jour (%s)", "testée" if ha_check else "non testée")
+
+    payload = app_settings.snapshot()
+    payload["ok"] = True
+    payload["warnings"] = warnings
+    payload["ha_check"] = ha_check
+    payload["env_locked"] = {
+        "auth": payload["auth_managed_by_env"],
+        "ha_url": payload["ha_sources"]["url"] == "env",
+        "ha_token": payload["ha_sources"]["token"] == "env",
+    }
+    return jsonify(payload)
+
+
+# --------------------------------------------------------------------------
 # API
 # --------------------------------------------------------------------------
 @app.get("/api/health")
@@ -115,7 +356,10 @@ def config():
         "ok": True,
         "version": VERSION,
         "options": {k: v for k, v in OPTIONS.items() if k != "auth_password"},
-        "auth_required": AUTH_ENABLED,
+        "auth_required": app_settings.configured(),
+        "auth_mode": "session",
+        "user": _session_user(),
+        "setup_required": not app_settings.configured(),
         "ha_available": ha.available,
         "data_dir": str(storage.DATA_DIR),
     })
@@ -159,8 +403,8 @@ def services():
 @app.get("/api/ha/automations")
 def ha_automations():
     if not ha.available:
-        return fail("API Home Assistant indisponible : renseignez AFS_HA_TOKEN "
-                    "(ou SUPERVISOR_TOKEN).", 502)
+        return fail("API Home Assistant indisponible : renseignez l'URL et le "
+                    "jeton dans « Réglages » (ou AFS_HA_TOKEN).", 502)
     try:
         items = ha.automations()
     except Exception as exc:
@@ -171,8 +415,8 @@ def ha_automations():
 @app.get("/api/ha/automations/<automation_id>")
 def ha_automation_get(automation_id):
     if not ha.available:
-        return fail("API Home Assistant indisponible : renseignez AFS_HA_TOKEN "
-                    "(ou SUPERVISOR_TOKEN).", 502)
+        return fail("API Home Assistant indisponible : renseignez l'URL et le "
+                    "jeton dans « Réglages » (ou AFS_HA_TOKEN).", 502)
     try:
         config = ha.automation_config(automation_id)
     except Exception as exc:
@@ -316,8 +560,9 @@ def deploy():
 
     if mode == "api":
         if not ha.available:
-            return fail("Mode API impossible : jeton Supervisor indisponible. "
-                        "Basculez en mode « fichier ».")
+            return fail("Mode API impossible : aucun jeton Home Assistant. "
+                        "Renseignez l'URL et le jeton dans « Réglages », "
+                        "ou basculez en mode « fichier ».")
         try:
             ha.save_automation(automation["id"], automation)
             if options.get("auto_reload"):
