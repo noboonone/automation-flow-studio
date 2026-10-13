@@ -572,17 +572,25 @@ function importYaml() {
 
 /* ---------------------------- chargement depuis HA ------------------------ */
 function orphanMessage(item) {
-  return "« " + item.alias + " » (" + item.entity_id + ") n'a pas d'identifiant " +
-    "de configuration dans Home Assistant : elle ne peut pas être chargée ici. " +
-    "Causes possibles : automatisation déclarée en YAML sans « id: », ou entité " +
-    "restée orpheline après suppression de sa configuration. Ajoutez un « id: » " +
-    "puis rechargez les automatisations (ou recréez-la depuis l'interface HA).";
+  const cause = item.config_id
+    ? "sa configuration n'est plus lisible via l'API Home Assistant (elle a " +
+      "probablement été supprimée alors que l'entité est restée dans le registre " +
+      "— état « " + (item.state || "?") + " »)"
+    : "elle n'a aucun identifiant de configuration (automatisation déclarée en " +
+      "YAML sans « id: »)";
+  return "« " + item.alias + " » (" + item.entity_id + ") ne peut pas être chargée : " +
+    cause + ". Elle reste affichée dans cette liste pour mémoire. Vérifiez-la dans " +
+    "Home Assistant (Paramètres → Automatisations), puis relancez « Charger depuis HA ».";
 }
 
 async function loadHaAutomation(item) {
   try {
     const data = await api("api/ha/automations/" + encodeURIComponent(item.id));
-    if (!data.ok) { toast(data.error, true); return; }
+    if (!data.ok) {
+      toast(/404|introuvable|illisible/i.test(data.error || "")
+        ? orphanMessage(item) : data.error, true);
+      return;
+    }
     document.getElementById("modal").classList.add("hidden");
     if (data.flow) {
       State.flow = data.flow;
@@ -662,9 +670,11 @@ async function openHaPicker() {
         (orphan ? " orphan" : "");
       row.innerHTML = '<span class="ha-alias">' + esc(a.alias) + "</span>" +
         '<span class="ha-meta">' + esc(a.state || "?") + " · " + esc(a.id) + "</span>" +
-        (orphan ? '<span class="ha-warn">⚠ non chargeable : aucun identifiant de ' +
-          "configuration dans Home Assistant (entité orpheline ou automatisation " +
-          "déclarée en YAML sans <code>id:</code>)</span>" : "");
+        (orphan ? '<span class="ha-warn">⚠ non chargeable : ' +
+          (a.config_id ? "configuration introuvable via l'API (entité restée dans " +
+            "le registre après suppression de l'automatisation)" :
+            "aucun identifiant de configuration (automatisation déclarée en YAML " +
+            "sans <code>id:</code>)") + "</span>" : "");
       row.onclick = () => {
         if (orphan) { toast(orphanMessage(a), true); return; }
         loadHaAutomation(a);
