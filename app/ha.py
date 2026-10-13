@@ -53,5 +53,30 @@ class HomeAssistant:
         return self._request("POST", f"/config/automation/config/{automation_id}",
                              json=config)
 
+    def automation_config(self, automation_id):
+        return self._request("GET", f"/config/automation/config/{automation_id}")
+
+    def automations(self):
+        """Liste les automatisations telles que HA les connaît (lecture seule).
+
+        Les attributs `id` (identifiant de config) et `friendly_name` (alias)
+        viennent de l'état de l'entité automation.* : aucune écriture ici.
+        """
+        items = []
+        for state in self.states():
+            entity_id = str(state.get("entity_id") or "")
+            if not entity_id.startswith("automation."):
+                continue
+            attrs = state.get("attributes") or {}
+            items.append({
+                "id": str(attrs.get("id") or entity_id.split(".", 1)[1]),
+                "entity_id": entity_id,
+                "alias": attrs.get("friendly_name") or entity_id,
+                "state": state.get("state"),
+                "last_triggered": attrs.get("last_triggered"),
+            })
+        items.sort(key=lambda item: str(item["alias"]).lower())
+        return items
+
     def reload_automations(self):
         return self._request("POST", "/services/automation/reload", json={})

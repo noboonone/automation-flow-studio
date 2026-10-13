@@ -18,7 +18,7 @@ from .parser import ParseError, yaml_to_flow
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # web/ vit sous app/ (en conteneur : /app/app/main.py -> /app/app/web)
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 
 def load_options():
@@ -153,6 +153,47 @@ def services():
             items.append(f"{name}.{service}")
     items.sort()
     return jsonify({"ok": True, "services": items})
+
+
+# --- lecture des automatisations de HA -------------------------------------
+@app.get("/api/ha/automations")
+def ha_automations():
+    if not ha.available:
+        return fail("API Home Assistant indisponible : renseignez AFS_HA_TOKEN "
+                    "(ou SUPERVISOR_TOKEN).", 502)
+    try:
+        items = ha.automations()
+    except Exception as exc:
+        return fail(f"Lecture des automatisations impossible : {exc}", 502)
+    return jsonify({"ok": True, "count": len(items), "automations": items})
+
+
+@app.get("/api/ha/automations/<automation_id>")
+def ha_automation_get(automation_id):
+    if not ha.available:
+        return fail("API Home Assistant indisponible : renseignez AFS_HA_TOKEN "
+                    "(ou SUPERVISOR_TOKEN).", 502)
+    try:
+        config = ha.automation_config(automation_id)
+    except Exception as exc:
+        return fail(f"Automatisation « {automation_id} » illisible via l'API : {exc}", 502)
+    if not isinstance(config, dict):
+        return fail(f"Automatisation « {automation_id} » : configuration vide "
+                    "ou illisible (entité orpheline ?)", 404)
+
+    text = dump_yaml(config)
+    payload = {"ok": True, "id": automation_id, "yaml": text, "flow": None,
+               "count": 0, "warning": None}
+    try:
+        flow, count = yaml_to_flow(text, 0)
+    except (ParseError, FlowError) as exc:
+        payload["warning"] = (f"Graphe non reconstruit ({exc}). Le YAML est "
+                              "disponible dans l'onglet YAML.")
+        return jsonify(payload)
+
+    payload["flow"] = flow
+    payload["count"] = count
+    return jsonify(payload)
 
 
 # --- schémas ---------------------------------------------------------------

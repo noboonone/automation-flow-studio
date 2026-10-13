@@ -502,6 +502,7 @@ function openModal(title, html, onOk) {
   document.getElementById("modal-title").textContent = title;
   document.getElementById("modal-body").innerHTML = html;
   modal.classList.remove("hidden");
+  document.getElementById("modal-ok").classList.remove("hidden");
   document.getElementById("modal-cancel").onclick = () => modal.classList.add("hidden");
   document.getElementById("modal-ok").onclick = () => {
     modal.classList.add("hidden");
@@ -567,6 +568,92 @@ function importYaml() {
       } catch (error) { toast(error.message, true); }
     }
   );
+}
+
+/* ---------------------------- chargement depuis HA ------------------------ */
+async function loadHaAutomation(item) {
+  try {
+    const data = await api("api/ha/automations/" + encodeURIComponent(item.id));
+    if (!data.ok) { toast(data.error, true); return; }
+    document.getElementById("modal").classList.add("hidden");
+    if (data.flow) {
+      State.flow = data.flow;
+      State.yamlDirty = false;
+      State.flow.name = State.flow.name || item.alias;
+      document.getElementById("flow-name").value = State.flow.name;
+      syncOptionsToUi();
+      refreshGraph();
+      showInspector(null);
+      State.graph.fit();
+      toast("Chargée depuis HA : " + item.alias +
+        " — modifiez puis « Enregistrer » ou « Déployer ».");
+    } else {
+      document.querySelector('.tab[data-view="yaml"]').click();
+      document.getElementById("yaml").value = data.yaml;
+      State.yamlDirty = true;
+      toast(data.warning || "YAML chargé — cliquez « Appliquer au schéma ».", true);
+    }
+  } catch (error) { toast(error.message, true); }
+}
+
+async function openHaPicker() {
+  if (!State.haAvailable) {
+    toast("API Home Assistant indisponible : renseignez AFS_HA_TOKEN " +
+      "(ou SUPERVISOR_TOKEN) puis relancez AFS.", true);
+    return;
+  }
+  const modal = document.getElementById("modal");
+  document.getElementById("modal-title").textContent = "Charger depuis HA";
+  const body = document.getElementById("modal-body");
+  body.innerHTML = '<p style="color:#93a1b0;font-size:12px">Lecture de Home Assistant…</p>';
+  modal.classList.remove("hidden");
+  document.getElementById("modal-cancel").onclick = () => modal.classList.add("hidden");
+  const okButton = document.getElementById("modal-ok");
+  okButton.onclick = null;
+  okButton.classList.add("hidden");
+
+  let data;
+  try {
+    data = await api("api/ha/automations");
+  } catch (error) {
+    body.innerHTML = '<p class="ha-err">✕ ' + esc(error.message) + "</p>" +
+      '<p style="color:#93a1b0;font-size:12px">Vérifiez AFS_HA_URL / AFS_HA_TOKEN.</p>';
+    okButton.onclick = () => modal.classList.add("hidden");
+    okButton.classList.remove("hidden");
+    return;
+  }
+
+  body.innerHTML =
+    '<p style="color:#93a1b0;font-size:12px">' + (data.count || 0) +
+    " automatisation(s) lue(s) dans Home Assistant. Cliquez pour ouvrir le " +
+    "graphe — <b>le schéma en cours est remplacé</b> (les schémas enregistrés " +
+    "et les automatisations de HA ne sont pas touchés tant que vous ne déployez pas).</p>" +
+    '<input id="ha-filter" placeholder="Filtrer par nom ou identifiant…">' +
+    '<div class="ha-list" id="ha-list"></div>';
+
+  const list = document.getElementById("ha-list");
+  const render = (filter) => {
+    const needle = (filter || "").toLowerCase();
+    const items = (data.automations || []).filter(a =>
+      !needle ||
+      String(a.alias).toLowerCase().indexOf(needle) >= 0 ||
+      String(a.id).indexOf(needle) >= 0);
+    list.innerHTML = "";
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">Aucune correspondance.</div>';
+      return;
+    }
+    items.forEach(a => {
+      const row = document.createElement("button");
+      row.className = "ha-item" + (a.state === "on" ? " on" : "");
+      row.innerHTML = '<span class="ha-alias">' + esc(a.alias) + "</span>" +
+        '<span class="ha-meta">' + esc(a.state || "?") + " · " + esc(a.id) + "</span>";
+      row.onclick = () => loadHaAutomation(a);
+      list.appendChild(row);
+    });
+  };
+  render("");
+  document.getElementById("ha-filter").addEventListener("input", e => render(e.target.value));
 }
 
 /* ------------------------------- référentiels ----------------------------- */
@@ -661,6 +748,7 @@ async function init() {
   };
   document.getElementById("btn-save").onclick = saveFlow;
   document.getElementById("btn-import").onclick = importYaml;
+  document.getElementById("btn-ha").onclick = openHaPicker;
   document.getElementById("btn-deploy").onclick = deploy;
   document.getElementById("btn-recompile").onclick = () => {
     State.yamlDirty = false; compileNow();
