@@ -1,6 +1,7 @@
 """Automation Flow Studio — serveur Flask (add-on HA + conteneur Docker)."""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from .parser import ParseError, yaml_to_flow
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # web/ vit sous app/ (en conteneur : /app/app/main.py -> /app/app/web)
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 
 def load_options():
@@ -27,7 +28,10 @@ def load_options():
         "head_conditions": os.environ.get("AFS_HEAD_CONDITIONS", "false") == "true",
         "deploy_mode": os.environ.get("AFS_DEPLOY_MODE", "api"),
         "output_file": os.environ.get("AFS_OUTPUT_FILE", "automations_flow_studio.yaml"),
+        "output_dir": os.environ.get("AFS_OUTPUT_DIR", "/config"),
         "auto_reload": os.environ.get("AFS_AUTO_RELOAD", "true") == "true",
+        "auth_user": os.environ.get("AFS_AUTH_USER", ""),
+        "auth_password": os.environ.get("AFS_AUTH_PASSWORD", ""),
     }
     path = "/data/options.json"
     if os.path.exists(path):
@@ -47,6 +51,34 @@ logging.basicConfig(
 
 app = Flask(__name__, static_folder=None)
 ha = HomeAssistant()
+
+AUTH_USER = str(OPTIONS.get("auth_user") or "")
+AUTH_PASSWORD = str(OPTIONS.get("auth_password") or "")
+AUTH_ENABLED = bool(AUTH_USER and AUTH_PASSWORD)
+
+
+@app.before_request
+def _require_auth():
+    """Protection HTTP Basic.
+
+    Inactive tant que AFS_AUTH_USER et AFS_AUTH_PASSWORD ne sont pas posés
+    (le mode boucle locale reste utilisable sans rien configurer). /api/health
+    reste ouvert pour le watchdog et les sondes locales.
+    """
+    if not AUTH_ENABLED:
+        return None
+    if request.path == "/api/health":
+        return None
+    auth = request.authorization
+    if auth and auth.username == AUTH_USER and hmac.compare_digest(
+        auth.password or "", AUTH_PASSWORD
+    ):
+        return None
+    return (
+        jsonify({"ok": False, "error": "Authentification requise"}),
+        401,
+        {"WWW-Authenticate": 'Basic realm="Automation Flow Studio"'},
+    )
 
 
 def fail(message, code=400, **extra):
@@ -82,7 +114,8 @@ def config():
     return jsonify({
         "ok": True,
         "version": VERSION,
-        "options": OPTIONS,
+        "options": {k: v for k, v in OPTIONS.items() if k != "auth_password"},
+        "auth_required": AUTH_ENABLED,
         "ha_available": ha.available,
         "data_dir": str(storage.DATA_DIR),
     })
@@ -190,7 +223,8 @@ def parse_route():
 
 # --- déploiement -----------------------------------------------------------
 def _write_file_mode(automation):
-    target = os.path.join("/config", OPTIONS["output_file"])
+    output_dir = str(OPTIONS.get("output_dir") or "/config")
+    target = os.path.join(output_dir, OPTIONS["output_file"])
     existing = []
     created = False
     if os.path.exists(target):

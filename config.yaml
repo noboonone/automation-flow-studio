@@ -1,8 +1,8 @@
 name: "Automation Flow Studio"
-version: "1.0.3"
+version: "1.0.4"
 slug: "automation_flow_studio"
 description: "Schématisez, éditez (schéma / visuel / YAML) et déployez vos automatisations Home Assistant"
-url: "https://github.com/VOTRE_COMPTE/automation-flow-studio"
+url: "https://github.com/noboonone/automation-flow-studio"
 arch:
   - aarch64
   - amd64
@@ -32,11 +32,17 @@ options:
   head_conditions: false
   deploy_mode: api
   output_file: automations_flow_studio.yaml
+  output_dir: /config
   auto_reload: true
+  auth_user: ""
+  auth_password: ""
 schema:
   log_level: list(trace|debug|info|notice|warning|error|fatal)
   syntax: list(modern|legacy)
   head_conditions: bool
   deploy_mode: list(api|file)
   output_file: str
+  output_dir: str
   auto_reload: bool
+  auth_user: str?
+  auth_password: password?
