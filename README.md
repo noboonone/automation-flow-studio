@@ -1,5 +1,10 @@
 # Automation Flow Studio
 
+> **Ce depot a demenage.** L'add-on est desormais publie depuis le depot unique
+> `https://github.com/noboonone/plannings-ha`, dossier `automation-flow-studio/`.
+> L'ancien slug (`1dbc3413_automation_flow_studio`) est remplace par
+> `fc447c18_automation_flow_studio` ; ne plus ajouter cette URL comme depot d'add-ons.
+
 Éditeur d'automatisations Home Assistant : un **graphe de nœuds**, un **éditeur
 visuel** à formulaires et un **éditeur YAML**, synchronisés dans les deux sens
 (schéma → YAML → schéma). Les automatisations peuvent être **lues depuis Home
