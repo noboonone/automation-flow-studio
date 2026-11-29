@@ -1,0 +1,64 @@
+--- /opt/data/cache/scratch/repos/automation-flow-studio/app/main.py	2026-11-29 08:53:26.884638810 +0000
++++ prod_main.py	2026-11-29 08:55:12.104497524 +0000
+@@ -62,6 +62,40 @@
+ )
+ ha = HomeAssistant()
+ 
++# --- correctif ingress (patch local) -----------------------------------------
++class _IngressMiddleware:
++    """Remet le prefixe ingress du Supervisor dans les URL absolues."""
++
++    def __init__(self, wsgi_app):
++        self._wsgi_app = wsgi_app
++
++    def __call__(self, environ, start_response):
++        prefix = (environ.get("HTTP_X_INGRESS_PATH")
++                  or environ.get("HTTP_X_FORWARDED_PREFIX") or "").rstrip("/")
++        if prefix:
++            path = environ.get("PATH_INFO") or ""
++            if path == prefix or path.startswith(prefix + "/"):
++                environ["PATH_INFO"] = path[len(prefix):] or "/"
++            environ["SCRIPT_NAME"] = prefix
++
++        def _start(status, headers, exc_info=None):
++            if prefix:
++                fixed = []
++                for name, value in headers:
++                    if (name.lower() == "location" and value.startswith("/")
++                            and value != prefix
++                            and not value.startswith(prefix + "/")):
++                        value = prefix + value
++                    fixed.append((name, value))
++                headers = fixed
++            return start_response(status, headers, exc_info)
++
++        return self._wsgi_app(environ, _start)
++
++
++app.wsgi_app = _IngressMiddleware(app.wsgi_app)
++# --- fin correctif ingress ---------------------------------------------------
++
+ #: pages et points d'entrée accessibles sans être connecté
+ OPEN_PATHS = {
+     "/api/health",
+@@ -140,7 +174,10 @@
+ def _next_target(default="/"):
+     target = request.values.get("next") or default
+     if not target.startswith("/") or target.startswith("//"):
+-        return default
++        target = default
++    root = (request.environ.get("SCRIPT_NAME") or "").rstrip("/")
++    if root and not target.startswith(root + "/"):
++        target = root + target
+     return target
+ 
+ 
+@@ -155,7 +192,7 @@
+             "<h1>Installation déjà faite</h1>"
+             "<p>Un compte existe : l'écran d'installation est verrouillé. "
+             "Passez par la page de connexion.</p>"
+-            "<p><a href='/login'>Se connecter</a></p>",
++            "<p><a href='login'>Se connecter</a></p>",
+             403,
+         )
+     return send_from_directory(WEB_DIR, "setup.html")
