@@ -241,3 +241,7 @@ repository.yaml      manifeste du dépôt d'add-ons
 ## Licence
 
 Usage privé.
+
+## Avertissement
+
+Ce logiciel est fourni en l'état, sans garantie d'aucune sorte. L'auteur décline toute responsabilité en cas de dommage, de perte de données ou de dysfonctionnement lié à son utilisation, y compris sur des équipements physiques pilotés via Home Assistant. Voir [DISCLAIMER.md](DISCLAIMER.md).
