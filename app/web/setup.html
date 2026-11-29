@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flow Studio — installation</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body class="auth">
 
@@ -87,7 +87,7 @@
     forceBox.classList.add("hidden");
     let payload;
     try {
-      const response = await fetch("/api/setup", {
+      const response = await fetch("api/setup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
@@ -101,10 +101,10 @@
       const check = payload.ha_check;
       if (check && !check.ok) {
         say("Compte créé. Connexion HA non validée : " + check.message, false);
-        setTimeout(() => { location.href = "/"; }, 1800);
+        setTimeout(() => { location.href = "./"; }, 1800);
       } else {
         say(check ? "Compte créé. " + check.message : "Compte créé.", false);
-        location.href = "/";
+        location.href = "./";
       }
       return;
     }
